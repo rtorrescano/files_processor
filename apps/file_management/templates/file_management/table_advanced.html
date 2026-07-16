@@ -1,0 +1,335 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Tabla: {{ table_name }} - Búsqueda Avanzada{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="row mb-4">
+        <div class="col">
+            <h2>
+                <i class="fas fa-search me-2"></i>
+                {{ table_name }} - Búsqueda y Filtros
+            </h2>
+            <p class="text-muted">
+                {{ total }} registros encontrados
+            </p>
+        </div>
+        <div class="col-auto">
+            <div class="btn-group">
+                <a href="{% url 'file_management:view_table' table_name %}" class="btn btn-outline-secondary">
+                    <i class="fas fa-table me-2"></i>Ver Tabla
+                </a>
+                <a href="{% url 'file_management:view_table_charts' table_name %}" class="btn btn-outline-primary">
+                    <i class="fas fa-chart-bar me-2"></i>Gráficos
+                </a>
+                <a href="{% url 'file_management:export_table' table_name %}" class="btn btn-success">
+                    <i class="fas fa-download me-2"></i>Exportar CSV
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Búsqueda y Filtros -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-primary text-white">
+            <h5 class="mb-0">
+                <i class="fas fa-sliders-h me-2"></i>
+                Filtros Avanzados
+            </h5>
+        </div>
+        <div class="card-body">
+            <form method="get" id="filterForm">
+                <div class="row mb-3">
+                    <div class="col-md-8">
+                        <label class="form-label">Búsqueda General</label>
+                        <input type="text" name="search" class="form-control" 
+                               placeholder="Buscar en todas las columnas..." 
+                               value="{{ search }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Registros por página</label>
+                        <select name="per_page" class="form-select">
+                            <option value="20" {% if per_page == 20 %}selected{% endif %}>20</option>
+                            <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>
+                            <option value="100" {% if per_page == 100 %}selected{% endif %}>100</option>
+                            <option value="200" {% if per_page == 200 %}selected{% endif %}>200</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row">
+                    {% for col in col_names %}
+                        {% if col != 'id' %}
+                            <div class="col-md-3 mb-3">
+                                <label class="form-label">{{ col }}</label>
+                                <input type="text" name="filter_{{ col }}" class="form-control form-control-sm" 
+                                       placeholder="Filtrar {{ col }}..." 
+                                       value="{{ filters|get_item:col }}">
+                            </div>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+
+                <div class="text-center">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search me-2"></i>Aplicar Filtros
+                    </button>
+                    <a href="{% url 'file_management:view_table_advanced' table_name %}" class="btn btn-secondary">
+                        <i class="fas fa-undo me-2"></i>Limpiar Filtros
+                    </a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Tabla de datos -->
+    <div class="card shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0" id="dataTable">
+                    <thead>
+                        <tr>
+                            <th style="width: 60px;">ID</th>
+                            {% for col in columns %}
+                                <th>{{ col.0 }}</th>
+                            {% endfor %}
+                            <th style="width: 100px;">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr data-id="{{ row.0 }}">
+                                <td>{{ row.0 }}</td>
+                                {% for cell in row|slice:"1:" %}
+                                    <td contenteditable="false" class="editable-cell" 
+                                        data-column="{{ forloop.parentloop.counter0|add:1 }}">
+                                        {{ cell|default:"-"|truncatechars:50 }}
+                                    </td>
+                                {% endfor %}
+                                <td>
+                                    <button class="btn btn-sm btn-outline-primary edit-toggle" 
+                                            data-row="{{ row.0 }}">
+                                        <i class="fas fa-edit"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-outline-success save-cell d-none" 
+                                            data-row="{{ row.0 }}" style="display:none;">
+                                        <i class="fas fa-save"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="{{ columns|length|add:2 }}" class="text-center py-4">
+                                    <i class="fas fa-inbox fa-2x text-muted d-block mb-2"></i>
+                                    <p class="text-muted">No se encontraron registros</p>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Paginación -->
+        {% if total_pages > 1 %}
+            <div class="card-footer">
+                <nav>
+                    <ul class="pagination justify-content-center mb-0">
+                        <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                            <a class="page-link" href="?page=1{% if search %}&search={{ search }}{% endif %}{% for key, value in filters.items %}&filter_{{ key }}={{ value }}{% endfor %}&per_page={{ per_page }}">
+                                <i class="fas fa-angle-double-left"></i>
+                            </a>
+                        </li>
+                        <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                            <a class="page-link" href="?page={{ page|add:-1 }}{% if search %}&search={{ search }}{% endif %}{% for key, value in filters.items %}&filter_{{ key }}={{ value }}{% endfor %}&per_page={{ per_page }}">
+                                <i class="fas fa-angle-left"></i>
+                            </a>
+                        </li>
+                        
+                        <li class="page-item active">
+                            <span class="page-link">Página {{ page }} de {{ total_pages }}</span>
+                        </li>
+                        
+                        <li class="page-item {% if page == total_pages %}disabled{% endif %}">
+                            <a class="page-link" href="?page={{ page|add:1 }}{% if search %}&search={{ search }}{% endif %}{% for key, value in filters.items %}&filter_{{ key }}={{ value }}{% endfor %}&per_page={{ per_page }}">
+                                <i class="fas fa-angle-right"></i>
+                            </a>
+                        </li>
+                        <li class="page-item {% if page == total_pages %}disabled{% endif %}">
+                            <a class="page-link" href="?page={{ total_pages }}{% if search %}&search={{ search }}{% endif %}{% for key, value in filters.items %}&filter_{{ key }}={{ value }}{% endfor %}&per_page={{ per_page }}">
+                                <i class="fas fa-angle-double-right"></i>
+                            </a>
+                        </li>
+                    </ul>
+                </nav>
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="mt-4">
+        <a href="{% url 'file_management:file_list' %}" class="btn btn-secondary">
+            <i class="fas fa-arrow-left me-2"></i>Volver a Archivos
+        </a>
+    </div>
+</div>
+
+<!-- JavaScript para edición inline -->
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Toggle edit mode
+        document.querySelectorAll('.edit-toggle').forEach(button => {
+            button.addEventListener('click', function() {
+                const row = this.closest('tr');
+                const cells = row.querySelectorAll('.editable-cell');
+                const saveBtn = row.querySelector('.save-cell');
+                
+                // Toggle edit mode
+                cells.forEach(cell => {
+                    const isEditable = cell.getAttribute('contenteditable') === 'true';
+                    cell.setAttribute('contenteditable', !isEditable);
+                    cell.classList.toggle('bg-warning');
+                    cell.classList.toggle('bg-light');
+                });
+                
+                this.classList.toggle('btn-outline-primary');
+                this.classList.toggle('btn-warning');
+                
+                saveBtn.classList.toggle('d-none');
+            });
+        });
+
+        // Save cell on enter or blur
+        document.querySelectorAll('.editable-cell').forEach(cell => {
+            cell.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    this.blur();
+                    saveCell(this);
+                }
+            });
+            
+            cell.addEventListener('blur', function() {
+                // Opcional: auto-save on blur
+                // saveCell(this);
+            });
+        });
+
+        // Save button
+        document.querySelectorAll('.save-cell').forEach(button => {
+            button.addEventListener('click', function() {
+                const row = this.closest('tr');
+                const cells = row.querySelectorAll('.editable-cell');
+                let allSaved = true;
+                
+                cells.forEach(cell => {
+                    const result = saveCell(cell);
+                    if (!result) allSaved = false;
+                });
+                
+                if (allSaved) {
+                    // Exit edit mode
+                    const editBtn = row.querySelector('.edit-toggle');
+                    editBtn.click();
+                    
+                    // Show success message
+                    showToast('Datos guardados correctamente', 'success');
+                }
+            });
+        });
+
+        function saveCell(cell) {
+            const row = cell.closest('tr');
+            const rowId = row.getAttribute('data-id');
+            const columnIndex = cell.getAttribute('data-column');
+            const columnName = document.querySelector('#dataTable thead tr')
+                .querySelectorAll('th')[parseInt(columnIndex)].textContent.trim();
+            const value = cell.textContent.trim();
+            
+            // Mostrar spinner
+            cell.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+            
+            // Enviar al servidor
+            fetch('/api/edit-cell/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCookie('csrftoken')
+                },
+                body: JSON.stringify({
+                    table_name: '{{ table_name }}',
+                    row_id: rowId,
+                    column: columnName,
+                    value: value
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    cell.innerHTML = value;
+                    cell.classList.remove('bg-warning', 'bg-light');
+                    cell.setAttribute('contenteditable', 'false');
+                    showToast('Celda actualizada', 'success');
+                    return true;
+                } else {
+                    cell.innerHTML = value;
+                    showToast('Error: ' + data.error, 'danger');
+                    return false;
+                }
+            })
+            .catch(error => {
+                cell.innerHTML = value;
+                showToast('Error de conexión', 'danger');
+                return false;
+            });
+        }
+
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            toast.className = `alert alert-${type} alert-dismissible fade show position-fixed top-0 end-0 m-3`;
+            toast.style.zIndex = '9999';
+            toast.innerHTML = `
+                ${message}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            `;
+            document.body.appendChild(toast);
+            
+            setTimeout(() => {
+                toast.remove();
+            }, 3000);
+        }
+    });
+</script>
+
+{% block extra_css %}
+<style>
+    .editable-cell {
+        transition: all 0.3s ease;
+    }
+    .editable-cell[contenteditable="true"] {
+        background-color: #fff3cd !important;
+        outline: 2px solid #ffc107;
+        cursor: text;
+    }
+    .editable-cell[contenteditable="true"]:focus {
+        background-color: #ffffff !important;
+        outline: 2px solid #0d6efd;
+    }
+</style>
+{% endblock %}
+{% endblock %}

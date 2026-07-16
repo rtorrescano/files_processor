@@ -1,0 +1,27 @@
+﻿from django.urls import path
+from . import views
+
+app_name = 'file_management'
+
+urlpatterns = [
+    # Vistas principales
+    path('', views.file_list, name='file_list'),
+    path('upload/', views.upload_file, name='upload'),
+    path('upload-simple/', views.upload_simple, name='upload_simple'),
+    path('upload-spinner/', views.upload_with_spinner, name='upload_with_spinner'),
+    path('files/', views.file_list, name='file_list'),
+    
+    # Visualización de tablas
+    path('table/<str:table_name>/', views.view_table, name='view_table'),
+    
+    # Exportación
+    path('export/<str:table_name>/', views.export_table, name='export_table'),
+    
+    # Eliminación
+    path('delete/<int:file_id>/', views.delete_file, name='delete_file'),
+    
+    # API endpoints
+    path('api/files/', views.api_files, name='api_files'),
+    path('api/tables/', views.api_tables, name='api_tables'),
+    path('api/table/<str:table_name>/', views.api_table_data, name='api_table_data'),
+]

@@ -1,0 +1,111 @@
+﻿{% extends 'base.html' %}
+
+{% block title %}Ver Esquema: {{ esquema.nombre }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="fas fa-database me-2"></i>Esquema: {{ esquema.nombre }}</h2>
+            <p class="text-muted">
+                {{ esquema.descripcion|default:"Sin descripción" }} |
+                <span class="badge bg-primary">{{ archivos.count }} archivos</span> |
+                <span class="badge bg-info">{{ tablas|length }} tablas</span>
+            </p>
+        </div>
+        <div>
+            <a href="{% url 'file_management:upload_esquema' esquema.id %}" class="btn btn-primary">
+                <i class="fas fa-upload me-2"></i>Subir Archivos
+            </a>
+            <a href="{% url 'file_management:gestion_esquemas' %}" class="btn btn-secondary">
+                <i class="fas fa-arrow-left me-2"></i>Volver
+            </a>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0"><i class="fas fa-file me-2"></i>Archivos ({{ archivos.count }})</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Archivo</th>
+                                    <th>Tabla</th>
+                                    <th>Filas</th>
+                                    <th>Fecha</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for archivo in archivos %}
+                                    <tr>
+                                        <td>{{ archivo.file_name }}</td>
+                                        <td>
+                                            {% if archivo.table_name %}
+                                                <a href="{% url 'file_management:view_table' archivo.table_name %}">
+                                                    {{ archivo.table_name }}
+                                                </a>
+                                            {% else %}
+                                                -
+                                            {% endif %}
+                                        </td>
+                                        <td>{{ archivo.rows_imported|default:0 }}</td>
+                                        <td>{{ archivo.uploaded_at|date:"d/m/Y H:i" }}</td>
+                                    </tr>
+                                {% empty %}
+                                    <tr>
+                                        <td colspan="4" class="text-center py-3 text-muted">No hay archivos en este esquema</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-md-6">
+            <div class="card shadow-sm">
+                <div class="card-header bg-info text-white">
+                    <h5 class="mb-0"><i class="fas fa-table me-2"></i>Tablas ({{ tablas|length }})</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Tabla</th>
+                                    <th>Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for tabla in tablas %}
+                                    <tr>
+                                        <td>{{ tabla }}</td>
+                                        <td>
+                                            <a href="{% url 'file_management:view_table' tabla %}" class="btn btn-sm btn-outline-primary">
+                                                <i class="fas fa-eye"></i>
+                                            </a>
+                                            <a href="{% url 'file_management:export_table' tabla %}" class="btn btn-sm btn-outline-success">
+                                                <i class="fas fa-download"></i>
+                                            </a>
+                                        </td>
+                                    </tr>
+                                {% empty %}
+                                    <tr>
+                                        <td colspan="2" class="text-center py-3 text-muted">No hay tablas en este esquema</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

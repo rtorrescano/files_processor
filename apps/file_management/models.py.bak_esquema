@@ -1,0 +1,69 @@
+﻿from django.db import models
+from django.contrib.auth.models import User
+import os
+
+class UploadedFile(models.Model):
+    FILE_TYPES = [
+        ('csv', 'CSV'),
+        ('xlsx', 'Excel'),
+        ('xls', 'Excel'),
+        ('zip', 'ZIP'),
+        ('rar', 'RAR'),
+    ]
+    
+    STATUS_CHOICES = [
+        ('uploaded', 'Subido'),
+        ('processing', 'Procesando'),
+        ('processed', 'Procesado'),
+        ('failed', 'Fallo'),
+    ]
+    
+    file = models.FileField(upload_to='uploads/%Y/%m/%d/')
+    file_name = models.CharField(max_length=255)
+    file_type = models.CharField(max_length=10, choices=FILE_TYPES)
+    file_size = models.BigIntegerField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='uploaded')
+    is_archive = models.BooleanField(default=False)
+    table_name = models.CharField(max_length=255, null=True, blank=True)
+    rows_imported = models.IntegerField(default=0)
+    error_message = models.TextField(null=True, blank=True)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    file_hash = models.CharField(max_length=64, unique=True)    
+    # Campo para asociar con esquema
+    esquema = models.ForeignKey(
+        'Esquema', 
+        on_delete=models.CASCADE, 
+        null=True, 
+        blank=True,
+        related_name='archivos',
+        help_text="Esquema al que pertenece este archivo"
+    )
+
+    class Meta:
+        db_table = 'uploaded_files'
+        ordering = ['-uploaded_at']
+    
+    def __str__(self):
+        return f"{self.file_name} - {self.status}"
+
+class FileProcessingLog(models.Model):
+    file = models.ForeignKey(UploadedFile, on_delete=models.CASCADE, related_name='logs')
+    action = models.CharField(max_length=100)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)    
+    # Campo para asociar con esquema
+    esquema = models.ForeignKey(
+        'Esquema', 
+        on_delete=models.CASCADE, 
+        null=True, 
+        blank=True,
+        related_name='archivos',
+        help_text="Esquema al que pertenece este archivo"
+    )
+
+    class Meta:
+        db_table = 'file_processing_logs'
+        ordering = ['-created_at']
+

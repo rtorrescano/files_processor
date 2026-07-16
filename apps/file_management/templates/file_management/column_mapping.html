@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Mapeo de Columnas{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="row mb-4">
+        <div class="col">
+            <h2>
+                <i class="fas fa-exchange-alt me-2"></i>
+                Mapeo de Columnas
+            </h2>
+            <p class="text-muted">
+                Archivo: <strong>{{ file_name }}</strong> | 
+                Total columnas: <strong>{{ preview.mapped|length|add:preview.unmapped|length }}</strong>
+            </p>
+        </div>
+    </div>
+
+    <form method="post" id="mappingForm">
+        {% csrf_token %}
+        
+        <div class="card shadow-sm mb-4">
+            <div class="card-header bg-primary text-white">
+                <h5 class="mb-0">
+                    <i class="fas fa-arrow-right me-2"></i>
+                    Asignar nombres de columnas
+                </h5>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Columna Original</th>
+                                <th>Vista previa (3 primeros valores)</th>
+                                <th>Nuevo nombre</th>
+                                <th>Estado</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in preview.mapped %}
+                            <tr>
+                                <td>
+                                    <strong>{{ item.original }}</strong>
+                                    <input type="hidden" name="original_{{ forloop.counter }}" value="{{ item.original }}">
+                                </td>
+                                <td>
+                                    <span class="text-muted">
+                                        {% for sample in item.sample %}
+                                            {% if not forloop.first %}, {% endif %}
+                                            "{{ sample|truncatechars:30 }}"
+                                        {% endfor %}
+                                    </span>
+                                </td>
+                                <td>
+                                    <input type="text" 
+                                           name="new_{{ forloop.counter }}" 
+                                           value="{{ item.new }}"
+                                           class="form-control form-control-sm"
+                                           placeholder="Nuevo nombre">
+                                </td>
+                                <td>
+                                    <span class="badge bg-success">
+                                        <i class="fas fa-check me-1"></i> Mapeado
+                                    </span>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            
+                            {% for item in preview.unmapped %}
+                            <tr>
+                                <td>
+                                    <strong>{{ item.original }}</strong>
+                                    <input type="hidden" name="original_{{ forloop.parentloop.counter|add:forloop.parentloop.counter }}" value="{{ item.original }}">
+                                </td>
+                                <td>
+                                    <span class="text-muted">
+                                        {% for sample in item.sample %}
+                                            {% if not forloop.first %}, {% endif %}
+                                            "{{ sample|truncatechars:30 }}"
+                                        {% endfor %}
+                                    </span>
+                                </td>
+                                <td>
+                                    <input type="text" 
+                                           name="new_{{ forloop.parentloop.counter|add:forloop.parentloop.counter }}" 
+                                           value="{{ item.suggested }}"
+                                           class="form-control form-control-sm"
+                                           placeholder="Nuevo nombre">
+                                </td>
+                                <td>
+                                    <span class="badge bg-warning text-dark">
+                                        <i class="fas fa-edit me-1"></i> Por mapear
+                                    </span>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer">
+                <div class="d-flex justify-content-between">
+                    <a href="{% url 'file_management:upload' %}" class="btn btn-secondary">
+                        <i class="fas fa-times me-2"></i>Cancelar
+                    </a>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-check me-2"></i>Aplicar Mapeo y Procesar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const form = document.getElementById('mappingForm');
+        
+        form.addEventListener('submit', function(e) {
+            // Validar que todos los campos tengan nombre
+            const inputs = form.querySelectorAll('input[name^="new_"]');
+            let hasEmpty = false;
+            
+            inputs.forEach(input => {
+                if (!input.value.trim()) {
+                    input.classList.add('is-invalid');
+                    hasEmpty = true;
+                } else {
+                    input.classList.remove('is-invalid');
+                }
+            });
+            
+            if (hasEmpty) {
+                e.preventDefault();
+                alert('Por favor, asigna un nombre a todas las columnas');
+            }
+        });
+    });
+</script>
+{% endblock %}

@@ -1,0 +1,452 @@
+﻿{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Carga Múltiple de Archivos{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="row">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2>
+                    <i class="fas fa-files me-2"></i>
+                    Carga Múltiple de Archivos
+                </h2>
+                <a href="{% url 'file_management:gestion_esquemas' %}" class="btn btn-secondary">
+                    <i class="fas fa-arrow-left me-2"></i>Gestionar Esquemas
+                </a>
+            </div>
+
+            <div class="alert alert-info">
+                <i class="fas fa-info-circle me-2"></i>
+                <strong>Formatos permitidos:</strong> CSV, Excel (.xlsx, .xls), ZIP, RAR
+            </div>
+
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0">
+                        <i class="fas fa-upload me-2"></i>
+                        Cargar Archivos
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <form method="post" enctype="multipart/form-data" id="uploadForm" action="{% url 'file_management:upload_multiple' %}">
+                        {% csrf_token %}
+                        
+                        <!-- Selector de Esquema -->
+                        <div class="mb-4">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-database me-2"></i>
+                                Esquema
+                            </label>
+                            <select name="esquema" id="esquemaSelect" class="form-select form-select-lg" required>
+                                <option value="">-- Selecciona un esquema --</option>
+                                {% for esquema in esquemas %}
+                                    <option value="{{ esquema.id }}">
+                                        {{ esquema.nombre }}
+                                    </option>
+                                {% empty %}
+                                    <option value="">No hay esquemas activos</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        
+                        <!-- Botón para agregar archivos -->
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-file me-2"></i>
+                                Agregar Archivos
+                            </label>
+                            <div class="row g-2">
+                                <div class="col-md-8">
+                                    <input type="file" id="fileInput" class="form-control" multiple>
+                                </div>
+                                <div class="col-md-4">
+                                    <button class="btn btn-primary w-100" type="button" id="btnAgregar">
+                                        <i class="fas fa-plus me-2"></i>Agregar
+                                    </button>
+                                </div>
+                            </div>
+                            <small class="text-muted">Selecciona múltiples archivos y haz clic en "Agregar"</small>
+                        </div>
+                        
+                        <!-- Lista de archivos seleccionados -->
+                        <div id="fileListContainer" class="mt-3">
+                            <div class="card">
+                                <div class="card-header bg-light">
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <h6 class="mb-0">
+                                            <i class="fas fa-list me-2"></i>
+                                            Archivos Seleccionados (<span id="fileCount">0</span>)
+                                        </h6>
+                                        <button type="button" class="btn btn-sm btn-danger" id="btnLimpiar">
+                                            <i class="fas fa-trash me-1"></i>Limpiar todo
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="card-body p-0">
+                                    <div class="table-responsive">
+                                        <table class="table table-hover mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width: 50px;">#</th>
+                                                    <th>Nombre del Archivo</th>
+                                                    <th style="width: 100px;">Tamaño</th>
+                                                    <th style="width: 100px;">Tipo</th>
+                                                    <th style="width: 100px;">Estado</th>
+                                                    <th style="width: 60px;">Acción</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="fileListBody">
+                                                <tr id="emptyRow">
+                                                    <td colspan="6" class="text-center py-3 text-muted">
+                                                        <i class="fas fa-inbox me-2"></i>
+                                                        No hay archivos seleccionados
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="mt-4 text-center">
+                            <button type="submit" class="btn btn-success btn-lg" id="submitBtn" disabled>
+                                <i class="fas fa-upload me-2"></i>
+                                Procesar Archivos
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Progreso -->
+            <div id="progressContainer" class="mt-4 d-none">
+                <div class="card shadow-sm">
+                    <div class="card-header bg-success text-white">
+                        <h5 class="mb-0">
+                            <i class="fas fa-spinner fa-spin me-2"></i>
+                            Procesando archivos...
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="progressList"></div>
+                        <div class="mt-3">
+                            <div class="progress" style="height: 30px;">
+                                <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                                     role="progressbar" style="width: 0%" id="totalProgress"></div>
+                            </div>
+                            <p class="text-center mt-2" id="progressStatus">0% completado</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ============================================
+    // VARIABLES GLOBALES
+    // ============================================
+    var selectedFiles = [];
+    const ALLOWED_TYPES = ['.csv', '.xlsx', '.xls', '.zip', '.rar'];
+    
+    // ============================================
+    // DOM ELEMENTS
+    // ============================================
+    const fileInput = document.getElementById('fileInput');
+    const btnAgregar = document.getElementById('btnAgregar');
+    const btnLimpiar = document.getElementById('btnLimpiar');
+    const fileListBody = document.getElementById('fileListBody');
+    const fileCount = document.getElementById('fileCount');
+    const submitBtn = document.getElementById('submitBtn');
+    const uploadForm = document.getElementById('uploadForm');
+    const progressContainer = document.getElementById('progressContainer');
+    const totalProgress = document.getElementById('totalProgress');
+    const progressStatus = document.getElementById('progressStatus');
+    const progressList = document.getElementById('progressList');
+    const esquemaSelect = document.getElementById('esquemaSelect');
+    
+    // ============================================
+    // FUNCIÓN: ACTUALIZAR LISTA
+    // ============================================
+    function actualizarLista() {
+        fileListBody.innerHTML = '';
+        
+        if (selectedFiles.length === 0) {
+            fileListBody.innerHTML = 
+                <tr>
+                    <td colspan="6" class="text-center py-3 text-muted">
+                        <i class="fas fa-inbox me-2"></i>
+                        No hay archivos seleccionados
+                    </td>
+                </tr>
+            ;
+            fileCount.textContent = '0';
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Procesar Archivos';
+            return;
+        }
+        
+        selectedFiles.forEach(function(file, index) {
+            var ext = '.' + file.name.split('.').pop().toLowerCase();
+            var sizeMB = (file.size / 1024 / 1024).toFixed(2);
+            
+            var row = document.createElement('tr');
+            row.innerHTML = 
+                <td></td>
+                <td>
+                    <i class="fas fa-file me-2 text-secondary"></i>
+                    <strong></strong>
+                </td>
+                <td> MB</td>
+                <td><span class="badge bg-secondary"></span></td>
+                <td>
+                    <span class="badge bg-success">
+                        <i class="fas fa-check me-1"></i>Listo
+                    </span>
+                </td>
+                <td>
+                    <button type="button" class="btn btn-sm btn-danger" onclick="eliminarArchivo()">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </td>
+            ;
+            fileListBody.appendChild(row);
+        });
+        
+        fileCount.textContent = selectedFiles.length;
+        
+        // Habilitar botón de submit
+        if (selectedFiles.length > 0 && esquemaSelect.value) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Procesar ' + selectedFiles.length + ' archivo(s)';
+        } else if (selectedFiles.length > 0 && !esquemaSelect.value) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Selecciona un esquema';
+        } else {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Procesar Archivos';
+        }
+    }
+    
+    // ============================================
+    // FUNCIÓN: AGREGAR ARCHIVOS
+    // ============================================
+    function agregarArchivos() {
+        console.log('Botón Agregar clickeado');
+        
+        if (fileInput.files.length === 0) {
+            alert('Por favor, selecciona al menos un archivo');
+            return;
+        }
+        
+        var files = fileInput.files;
+        var fileArray = Array.from(files);
+        var validFiles = [];
+        var invalidFiles = [];
+        
+        fileArray.forEach(function(file) {
+            var ext = '.' + file.name.split('.').pop().toLowerCase();
+            if (ALLOWED_TYPES.includes(ext)) {
+                var exists = selectedFiles.some(function(f) {
+                    return f.name === file.name && f.size === file.size;
+                });
+                if (!exists) {
+                    validFiles.push(file);
+                }
+            } else {
+                invalidFiles.push(file.name);
+            }
+        });
+        
+        if (invalidFiles.length > 0) {
+            alert('Los siguientes archivos no son válidos:\n' + invalidFiles.join('\n') + '\n\nFormatos permitidos: ' + ALLOWED_TYPES.join(', '));
+        }
+        
+        if (validFiles.length === 0) {
+            fileInput.value = '';
+            return;
+        }
+        
+        selectedFiles = selectedFiles.concat(validFiles);
+        actualizarLista();
+        fileInput.value = '';
+        
+        console.log('Archivos agregados:', validFiles.length, 'Total:', selectedFiles.length);
+    }
+    
+    // ============================================
+    // FUNCIÓN: ELIMINAR ARCHIVO
+    // ============================================
+    function eliminarArchivo(index) {
+        selectedFiles.splice(index, 1);
+        actualizarLista();
+        console.log('Archivo eliminado, restantes:', selectedFiles.length);
+    }
+    
+    // ============================================
+    // FUNCIÓN: LIMPIAR TODO
+    // ============================================
+    function limpiarTodo() {
+        if (selectedFiles.length === 0) return;
+        if (confirm('¿Estás seguro de eliminar todos los archivos seleccionados?')) {
+            selectedFiles = [];
+            actualizarLista();
+            fileInput.value = '';
+            progressContainer.classList.add('d-none');
+            console.log('Todos los archivos limpiados');
+        }
+    }
+    
+    // ============================================
+    // EVENTOS
+    // ============================================
+    // Botón Agregar
+    btnAgregar.addEventListener('click', agregarArchivos);
+    
+    // Botón Limpiar
+    btnLimpiar.addEventListener('click', limpiarTodo);
+    
+    // Enter en el input file
+    fileInput.addEventListener('keypress', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            agregarArchivos();
+        }
+    });
+    
+    // Cambio de esquema
+    esquemaSelect.addEventListener('change', function() {
+        actualizarLista();
+    });
+    
+    // ============================================
+    // ENVÍO DEL FORMULARIO
+    // ============================================
+    uploadForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (!esquemaSelect.value) {
+            alert('Por favor, selecciona un esquema');
+            return;
+        }
+        
+        if (selectedFiles.length === 0) {
+            alert('No hay archivos para procesar');
+            return;
+        }
+        
+        // Mostrar progreso
+        progressContainer.classList.remove('d-none');
+        progressList.innerHTML = '';
+        totalProgress.style.width = '0%';
+        progressStatus.textContent = 'Iniciando procesamiento...';
+        
+        var totalFiles = selectedFiles.length;
+        var processed = 0;
+        var successCount = 0;
+        var errorCount = 0;
+        
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Procesando...';
+        
+        selectedFiles.forEach(function(file, index) {
+            var formData = new FormData();
+            formData.append('files', file);
+            formData.append('esquema', esquemaSelect.value);
+            
+            var progressItem = document.createElement('div');
+            progressItem.className = 'mb-2';
+            progressItem.id = 'progress_' + index;
+            progressItem.innerHTML = 
+                <div class="d-flex justify-content-between">
+                    <span><i class="fas fa-file me-2"></i></span>
+                    <span id="status_" class="badge bg-warning">⏳ Procesando...</span>
+                </div>
+                <div class="progress">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                         role="progressbar" style="width: 0%" id="progress__bar"></div>
+                </div>
+            ;
+            progressList.appendChild(progressItem);
+            
+            fetch('/upload-multiple/', {
+                method: 'POST',
+                body: formData,
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+                }
+            })
+            .then(function(response) {
+                return response.json();
+            })
+            .then(function(data) {
+                processed++;
+                var statusEl = document.getElementById('status_' + index);
+                var barEl = document.getElementById('progress_' + index + '_bar');
+                
+                if (data.success) {
+                    successCount++;
+                    statusEl.className = 'badge bg-success';
+                    statusEl.innerHTML = '✅ Completado';
+                    barEl.style.width = '100%';
+                    barEl.className = 'progress-bar bg-success';
+                } else {
+                    errorCount++;
+                    statusEl.className = 'badge bg-danger';
+                    statusEl.innerHTML = '❌ ' + (data.error || 'Error');
+                    barEl.style.width = '100%';
+                    barEl.className = 'progress-bar bg-danger';
+                }
+                
+                var progress = (processed / totalFiles) * 100;
+                totalProgress.style.width = progress + '%';
+                progressStatus.textContent = Math.round(progress) + '% (' + successCount + ' éxitos, ' + errorCount + ' errores)';
+                
+                if (processed === totalFiles) {
+                    totalProgress.className = 'progress-bar bg-success';
+                    progressStatus.textContent = '✅ Completado! ' + successCount + ' archivos procesados';
+                    setTimeout(function() {
+                        window.location.href = '/files/';
+                    }, 2000);
+                }
+            })
+            .catch(function(error) {
+                processed++;
+                errorCount++;
+                var statusEl = document.getElementById('status_' + index);
+                statusEl.className = 'badge bg-danger';
+                statusEl.innerHTML = '❌ ' + error.message;
+            });
+        });
+    });
+    
+    // ============================================
+    // INICIALIZAR
+    // ============================================
+    console.log('🚀 Aplicación de carga múltiple lista');
+    actualizarLista();
+</script>
+
+<style>
+    #fileInput {
+        cursor: pointer;
+    }
+    .btn:disabled {
+        cursor: not-allowed;
+    }
+    .table td {
+        vertical-align: middle;
+    }
+    .table tr:hover {
+        background-color: #f8f9fa;
+    }
+    #fileListContainer {
+        min-height: 100px;
+    }
+</style>
+{% endblock %}

@@ -1,0 +1,37 @@
+﻿{% extends 'base.html' %}
+
+{% block title %}Confirmar Eliminación{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row">
+        <div class="col-md-6 mx-auto">
+            <div class="card shadow">
+                <div class="card-header bg-danger text-white">
+                    <h4><i class="fas fa-exclamation-triangle me-2"></i>Confirmar Eliminación</h4>
+                </div>
+                <div class="card-body text-center">
+                    <p>¿Estás seguro de eliminar el archivo <strong>{{ file.file_name }}</strong>?</p>
+                    {% if file.table_name %}
+                        <div class="alert alert-warning">
+                            <i class="fas fa-database me-2"></i>
+                            Se eliminará también la tabla <strong>{{ file.table_name }}</strong>
+                        </div>
+                    {% endif %}
+                    <form method="post">
+                        {% csrf_token %}
+                        <div class="btn-group">
+                            <a href="{% url 'file_management:file_list' %}" class="btn btn-secondary">
+                                <i class="fas fa-times me-2"></i>Cancelar
+                            </a>
+                            <button type="submit" class="btn btn-danger">
+                                <i class="fas fa-trash me-2"></i>Eliminar
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

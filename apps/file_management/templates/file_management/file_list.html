@@ -1,0 +1,173 @@
+﻿{% extends 'base.html' %}
+
+{% block title %}Archivos{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>
+            <i class="fas fa-list me-2"></i>
+            Archivos Procesados
+        </h2>
+        <div>
+            <a href="{% url 'file_management:upload' %}" class="btn btn-primary">
+                <i class="fas fa-upload me-2"></i>Subir Archivo
+            </a>
+            <a href="{% url 'file_management:gestion_esquemas' %}" class="btn btn-outline-secondary">
+                <i class="fas fa-database me-2"></i>Esquemas
+            </a>
+        </div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <form method="get" class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">Tipo de Archivo</label>
+                    <select name="type" class="form-select">
+                        <option value="">Todos</option>
+                        {% for code, name in file_types %}
+                            <option value="{{ code }}" {% if current_type == code %}selected{% endif %}>
+                                {{ name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Estado</label>
+                    <select name="status" class="form-select">
+                        <option value="">Todos</option>
+                        {% for code, name in status_choices %}
+                            <option value="{{ code }}" {% if current_status == code %}selected{% endif %}>
+                                {{ name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-4 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary w-100">
+                        <i class="fas fa-filter me-2"></i>Filtrar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Tabla de archivos -->
+    <div class="card shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead>
+                        <tr>
+                            <th>Archivo</th>
+                            <th>Tipo</th>
+                            <th>Tamaño</th>
+                            <th>Estado</th>
+                            <th>Tabla</th>
+                            <th>Filas</th>
+                            <th>Fecha</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for file in page_obj %}
+                            <tr>
+                                <td>
+                                    <i class="fas fa-file me-2 text-secondary"></i>
+                                    {{ file.file_name }}
+                                </td>
+                                <td>
+                                    <span class="badge bg-secondary">{{ file.file_type }}</span>
+                                </td>
+                                <td>{{ file.file_size|filesizeformat }}</td>
+                                <td>
+                                    <span class="badge bg-{% if file.status == 'processed' %}success{% elif file.status == 'processing' %}warning{% elif file.status == 'failed' %}danger{% else %}secondary{% endif %}">
+                                        {{ file.get_status_display }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if file.table_name %}
+                                        <a href="{% url 'file_management:view_table' file.table_name %}" class="text-decoration-none">
+                                            <i class="fas fa-table me-1"></i> {{ file.table_name }}
+                                        </a>
+                                    {% else %}
+                                        -
+                                    {% endif %}
+                                </td>
+                                <td>{{ file.rows_imported|default:0 }}</td>
+                                <td>{{ file.uploaded_at|date:"d/m/Y H:i" }}</td>
+                                <td>
+                                    <div class="btn-group btn-group-sm">
+                                        {% if file.table_name %}
+                                            <a href="{% url 'file_management:view_table' file.table_name %}" class="btn btn-outline-primary" title="Ver datos">
+                                                <i class="fas fa-eye"></i>
+                                            </a>
+                                            <a href="{% url 'file_management:export_table' file.table_name %}" class="btn btn-outline-success" title="Exportar CSV">
+                                                <i class="fas fa-download"></i>
+                                            </a>
+                                        {% endif %}
+                                        <a href="{% url 'file_management:delete_file' file.id %}" class="btn btn-outline-danger" title="Eliminar">
+                                            <i class="fas fa-trash"></i>
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="8" class="text-center py-4">
+                                    <i class="fas fa-inbox fa-2x text-muted d-block mb-2"></i>
+                                    <p class="text-muted">No hay archivos subidos</p>
+                                    <a href="{% url 'file_management:upload' %}" class="btn btn-primary">
+                                        <i class="fas fa-upload me-2"></i>Subir Archivo
+                                    </a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Paginación -->
+        {% if page_obj.has_other_pages %}
+            <div class="card-footer">
+                <nav>
+                    <ul class="pagination justify-content-center mb-0">
+                        {% if page_obj.has_previous %}
+                            <li class="page-item">
+                                <a class="page-link" href="?page=1{% if current_type %}&type={{ current_type }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}">
+                                    <i class="fas fa-angle-double-left"></i>
+                                </a>
+                            </li>
+                            <li class="page-item">
+                                <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if current_type %}&type={{ current_type }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}">
+                                    <i class="fas fa-angle-left"></i>
+                                </a>
+                            </li>
+                        {% endif %}
+
+                        <li class="page-item active">
+                            <span class="page-link">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+                        </li>
+
+                        {% if page_obj.has_next %}
+                            <li class="page-item">
+                                <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if current_type %}&type={{ current_type }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}">
+                                    <i class="fas fa-angle-right"></i>
+                                </a>
+                            </li>
+                            <li class="page-item">
+                                <a class="page-link" href="?page={{ page_obj.paginator.num_pages }}{% if current_type %}&type={{ current_type }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}">
+                                    <i class="fas fa-angle-double-right"></i>
+                                </a>
+                            </li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

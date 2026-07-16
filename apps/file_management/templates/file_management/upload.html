@@ -1,0 +1,335 @@
+﻿{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Carga de Archivos{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="row">
+        <div class="col-12 col-lg-8 mx-auto">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2>
+                    <i class="fas fa-upload me-2"></i>
+                    Carga de Archivos
+                </h2>
+                <a href="{% url 'file_management:gestion_esquemas' %}" class="btn btn-secondary">
+                    <i class="fas fa-arrow-left me-2"></i>Gestionar Esquemas
+                </a>
+            </div>
+
+            <div class="alert alert-info">
+                <i class="fas fa-info-circle me-2"></i>
+                <strong>Formatos permitidos:</strong> CSV, Excel (.xlsx, .xls), ZIP, RAR
+            </div>
+
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0">
+                        <i class="fas fa-upload me-2"></i>
+                        Seleccionar Archivo
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <form method="post" enctype="multipart/form-data" id="uploadForm" action="{% url 'file_management:upload' %}">
+                        {% csrf_token %}
+                        
+                        <!-- Selector de Esquema -->
+                        <div class="mb-4">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-database me-2"></i>
+                                Esquema
+                            </label>
+                            <select name="esquema" id="esquemaSelect" class="form-select form-select-lg" required>
+                                <option value="">-- Selecciona un esquema --</option>
+                                {% for esquema in esquemas %}
+                                    <option value="{{ esquema.id }}">
+                                        {{ esquema.nombre }}
+                                    </option>
+                                {% empty %}
+                                    <option value="">No hay esquemas activos</option>
+                                {% endfor %}
+                            </select>
+                            <div id="esquemaStatus" class="mt-2">
+                                <span class="badge bg-warning" id="statusBadge">
+                                    <i class="fas fa-exclamation-triangle me-1"></i>
+                                    Selecciona un esquema
+                                </span>
+                            </div>
+                        </div>
+                        
+                        <!-- Input de archivo -->
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-file me-2"></i>
+                                Seleccionar Archivo
+                            </label>
+                            <input type="file" name="file" id="fileInput" class="form-control form-control-lg" required>
+                            <small class="text-muted">Selecciona un archivo para subir</small>
+                        </div>
+                        
+                        <!-- Información del archivo seleccionado -->
+                        <div id="fileInfo" class="mt-3 d-none">
+                            <div class="alert alert-success">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <i class="fas fa-file me-2"></i>
+                                        <strong id="fileName"></strong>
+                                        <span class="badge bg-primary ms-2" id="fileSize"></span>
+                                        <span class="badge bg-secondary ms-2" id="fileType"></span>
+                                    </div>
+                                    <button type="button" class="btn-close" onclick="resetUpload()"></button>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="mt-4 text-center">
+                            <button type="submit" class="btn btn-success btn-lg" id="submitBtn" disabled>
+                                <i class="fas fa-upload me-2"></i>
+                                Procesar Archivo
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Progreso -->
+            <div id="progressContainer" class="mt-4 d-none">
+                <div class="card shadow-sm">
+                    <div class="card-header bg-success text-white">
+                        <h5 class="mb-0">
+                            <i class="fas fa-spinner fa-spin me-2"></i>
+                            Procesando archivo...
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="text-center py-3">
+                            <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status">
+                                <span class="visually-hidden">Cargando...</span>
+                            </div>
+                            <h5 class="mt-3" id="progressTitle">Subiendo archivo...</h5>
+                            <p class="text-muted" id="progressMessage">Por favor espera</p>
+                            <div class="progress" style="height: 25px;">
+                                <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                                     role="progressbar" style="width: 0%" id="progressBar"></div>
+                            </div>
+                            <p class="mt-2" id="progressStatus">0%</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ============================================
+    // ELEMENTOS DOM
+    // ============================================
+    const fileInput = document.getElementById('fileInput');
+    const fileInfo = document.getElementById('fileInfo');
+    const fileName = document.getElementById('fileName');
+    const fileSize = document.getElementById('fileSize');
+    const fileType = document.getElementById('fileType');
+    const submitBtn = document.getElementById('submitBtn');
+    const uploadForm = document.getElementById('uploadForm');
+    const esquemaSelect = document.getElementById('esquemaSelect');
+    const statusBadge = document.getElementById('statusBadge');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
+    const progressStatus = document.getElementById('progressStatus');
+    const progressTitle = document.getElementById('progressTitle');
+    const progressMessage = document.getElementById('progressMessage');
+    
+    const ALLOWED_TYPES = ['.csv', '.xlsx', '.xls', '.zip', '.rar'];
+    
+    // ============================================
+    // FUNCIÓN: ACTUALIZAR ESTADO
+    // ============================================
+    function updateStatus() {
+        const hasEsquema = esquemaSelect.value !== '';
+        const hasFile = fileInput.files.length > 0;
+        
+        if (hasEsquema) {
+            statusBadge.className = 'badge bg-success';
+            statusBadge.innerHTML = '<i class="fas fa-check me-1"></i>Esquema seleccionado';
+        } else {
+            statusBadge.className = 'badge bg-warning';
+            statusBadge.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i>Selecciona un esquema';
+        }
+        
+        if (hasEsquema && hasFile) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Procesar Archivo';
+        } else if (!hasEsquema) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Selecciona un esquema';
+        } else {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-upload me-2"></i>Selecciona un archivo';
+        }
+    }
+    
+    // ============================================
+    // EVENTO: CAMBIO DE ESQUEMA
+    // ============================================
+    esquemaSelect.addEventListener('change', function() {
+        updateStatus();
+    });
+    
+    // ============================================
+    // EVENTO: SELECCIÓN DE ARCHIVO
+    // ============================================
+    fileInput.addEventListener('change', function() {
+        if (this.files.length > 0) {
+            const file = this.files[0];
+            const ext = '.' + file.name.split('.').pop().toLowerCase();
+            
+            if (!ALLOWED_TYPES.includes(ext)) {
+                alert('Tipo de archivo no permitido.\nFormatos permitidos: ' + ALLOWED_TYPES.join(', '));
+                this.value = '';
+                fileInfo.classList.add('d-none');
+                updateStatus();
+                return;
+            }
+            
+            fileName.textContent = file.name;
+            const sizeMB = (file.size / 1024 / 1024).toFixed(2);
+            fileSize.textContent = sizeMB + ' MB';
+            fileType.textContent = ext.substring(1).toUpperCase();
+            fileInfo.classList.remove('d-none');
+        } else {
+            fileInfo.classList.add('d-none');
+        }
+        updateStatus();
+    });
+    
+    // ============================================
+    // FUNCIÓN: RESET
+    // ============================================
+    function resetUpload() {
+        fileInput.value = '';
+        fileInfo.classList.add('d-none');
+        progressContainer.classList.add('d-none');
+        updateStatus();
+    }
+    
+    // ============================================
+    // ENVÍO DEL FORMULARIO
+    // ============================================
+    uploadForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (!esquemaSelect.value) {
+            alert('Por favor, selecciona un esquema');
+            return;
+        }
+        
+        if (fileInput.files.length === 0) {
+            alert('Por favor, selecciona un archivo');
+            return;
+        }
+        
+        // Mostrar progreso
+        progressContainer.classList.remove('d-none');
+        progressBar.style.width = '0%';
+        progressStatus.textContent = '0%';
+        progressTitle.textContent = 'Subiendo archivo...';
+        progressMessage.textContent = 'Por favor espera';
+        
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Procesando...';
+        
+        // Simular progreso
+        let progress = 0;
+        const interval = setInterval(() => {
+            progress += Math.random() * 10;
+            if (progress > 90) {
+                clearInterval(interval);
+                progress = 90;
+            }
+            progressBar.style.width = progress + '%';
+            progressStatus.textContent = Math.round(progress) + '%';
+            
+            if (progress < 30) {
+                progressMessage.textContent = 'Leyendo archivo...';
+            } else if (progress < 60) {
+                progressMessage.textContent = 'Validando datos...';
+            } else if (progress < 80) {
+                progressMessage.textContent = 'Creando tabla...';
+            } else {
+                progressMessage.textContent = 'Finalizando...';
+            }
+        }, 300);
+        
+        const formData = new FormData(this);
+        
+        fetch('/upload/', {
+            method: 'POST',
+            body: formData,
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            }
+        })
+        .then(response => {
+            clearInterval(interval);
+            progressBar.style.width = '100%';
+            progressStatus.textContent = '100%';
+            progressTitle.textContent = '¡Completado!';
+            progressMessage.textContent = 'Archivo procesado correctamente';
+            progressBar.className = 'progress-bar bg-success';
+            
+            if (response.redirected) {
+                setTimeout(() => {
+                    window.location.href = response.url;
+                }, 1500);
+            } else {
+                return response.json();
+            }
+        })
+        .then(data => {
+            if (data && data.error) {
+                progressTitle.textContent = '❌ Error';
+                progressMessage.textContent = data.error;
+                progressBar.className = 'progress-bar bg-danger';
+                setTimeout(() => {
+                    window.location.reload();
+                }, 3000);
+            }
+        })
+        .catch(error => {
+            clearInterval(interval);
+            progressBar.style.width = '100%';
+            progressStatus.textContent = 'Error';
+            progressTitle.textContent = '❌ Error';
+            progressMessage.textContent = error.message || 'Error al procesar';
+            progressBar.className = 'progress-bar bg-danger';
+            setTimeout(() => {
+                window.location.reload();
+            }, 3000);
+        });
+    });
+    
+    // ============================================
+    // INICIALIZAR
+    // ============================================
+    updateStatus();
+    console.log('🚀 Aplicación de carga lista');
+</script>
+
+<style>
+    #fileInput {
+        cursor: pointer;
+    }
+    .btn:disabled {
+        cursor: not-allowed;
+    }
+    .spinner-border {
+        border-width: 0.3rem;
+    }
+    #fileInfo .btn-close {
+        position: relative;
+        top: -5px;
+    }
+</style>
+{% endblock %}

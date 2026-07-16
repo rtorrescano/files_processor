@@ -1,0 +1,684 @@
+﻿import os
+import hashlib
+import pandas as pd
+import zipfile
+import rarfile
+import tempfile
+import shutil
+from datetime import datetime
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.http import JsonResponse, StreamingHttpResponse
+from django.core.paginator import Paginator
+from django.db import connection
+from django.db.utils import OperationalError
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from .models import UploadedFile, FileProcessingLog
+
+@login_required
+def upload_file(request):
+    if request.method == 'POST':
+        uploaded_file = request.FILES.get('file')
+        if not uploaded_file:
+            messages.error(request, 'No se seleccionó ningún archivo')
+            return redirect('file_management:upload')
+        
+        # Validar archivo
+        ext = os.path.splitext(uploaded_file.name)[1].lower()
+        if ext not in ['.csv', '.xlsx', '.xls', '.zip', '.rar']:
+            messages.error(request, 'Tipo de archivo no permitido')
+            return redirect('file_management:upload')
+        
+        try:
+            # Calcular hash del archivo
+            file_content = uploaded_file.read()
+            file_hash = hashlib.sha256(file_content).hexdigest()
+            uploaded_file.seek(0)
+            
+            # Verificar duplicados
+            if UploadedFile.objects.filter(file_hash=file_hash, status='processed').exists():
+                messages.warning(request, 'Este archivo ya fue procesado anteriormente')
+                return redirect('file_management:file_list')
+            
+            # Crear registro del archivo
+            file_instance = UploadedFile.objects.create(
+                file=uploaded_file,
+                file_name=uploaded_file.name,
+                file_type=ext[1:],
+                file_size=uploaded_file.size,
+                uploaded_by=request.user,
+                status='processing',
+                file_hash=file_hash
+            )
+            
+            # Procesar archivo según tipo
+            try:
+                if ext in ['.zip', '.rar']:
+                    result = process_archive_file(file_instance)
+                else:
+                    result = process_data_file(file_instance)
+                
+                if result['success']:
+                    file_instance.status = 'processed'
+                    file_instance.table_name = result.get('table_name')
+                    file_instance.rows_imported = result.get('rows', 0)
+                    file_instance.processed_at = datetime.now()
+                    file_instance.save()
+                    
+                    messages.success(request, f'✅ Archivo procesado: {result["message"]}')
+                    FileProcessingLog.objects.create(
+                        file=file_instance,
+                        action='upload_success',
+                        details=result
+                    )
+                else:
+                    file_instance.status = 'failed'
+                    file_instance.error_message = result['message']
+                    file_instance.save()
+                    messages.error(request, f'❌ Error: {result["message"]}')
+                    FileProcessingLog.objects.create(
+                        file=file_instance,
+                        action='upload_failed',
+                        details={'error': result['message']}
+                    )
+            except Exception as e:
+                file_instance.status = 'failed'
+                file_instance.error_message = str(e)
+                file_instance.save()
+                messages.error(request, f'❌ Error al procesar: {str(e)}')
+                FileProcessingLog.objects.create(
+                    file=file_instance,
+                    action='upload_failed',
+                    details={'error': str(e)}
+                )
+            
+        except Exception as e:
+            messages.error(request, f'❌ Error al subir: {str(e)}')
+        
+        return redirect('file_management:file_list')
+    
+    return render(request, 'file_management/upload.html')
+
+
+def process_data_file(file_instance):
+    """Procesa archivo CSV o Excel y crea tabla en PostgreSQL"""
+    try:
+        file_path = file_instance.file.path
+        ext = os.path.splitext(file_instance.file_name)[1].lower()
+        
+        # Leer archivo según extensión
+        if ext == '.csv':
+            # Intentar con diferentes codificaciones
+            try:
+                df = pd.read_csv(file_path, encoding='utf-8')
+            except UnicodeDecodeError:
+                try:
+                    df = pd.read_csv(file_path, encoding='latin-1')
+                except:
+                    df = pd.read_csv(file_path, encoding='cp1252')
+        elif ext in ['.xlsx', '.xls']:
+            df = pd.read_excel(file_path)
+        else:
+            raise ValueError(f"Formato no soportado: {ext}")
+        
+        # Validar que el DataFrame no esté vacío
+        if df.empty:
+            return {
+                'success': False,
+                'message': 'El archivo está vacío o no contiene datos válidos'
+            }
+        
+        # Limpiar nombres de columnas
+        df.columns = [clean_column_name(str(col)) for col in df.columns]
+        
+        # Generar nombre de tabla
+        table_name = generate_table_name(file_instance.file_name)
+        
+        # Crear tabla en la base de datos
+        create_table_from_dataframe(table_name, df)
+        
+        return {
+            'success': True,
+            'message': f'Tabla "{table_name}" creada con {len(df)} registros',
+            'table_name': table_name,
+            'rows': len(df)
+        }
+        
+    except Exception as e:
+        return {
+            'success': False,
+            'message': f'Error al procesar archivo: {str(e)}'
+        }
+
+
+def process_archive_file(file_instance):
+    """Procesa archivo comprimido ZIP o RAR"""
+    temp_dir = None
+    try:
+        file_path = file_instance.file.path
+        ext = os.path.splitext(file_instance.file_name)[1].lower()
+        
+        # Crear directorio temporal
+        temp_dir = tempfile.mkdtemp(prefix='archive_extract_')
+        
+        # Extraer archivos según tipo
+        if ext == '.zip':
+            with zipfile.ZipFile(file_path, 'r') as zip_ref:
+                zip_ref.extractall(temp_dir)
+        elif ext == '.rar':
+            with rarfile.RarFile(file_path) as rar_ref:
+                rar_ref.extractall(temp_dir)
+        else:
+            raise ValueError(f"Formato comprimido no soportado: {ext}")
+        
+        # Buscar archivos de datos en el directorio extraído
+        data_files = []
+        for root, dirs, files in os.walk(temp_dir):
+            for file in files:
+                file_ext = os.path.splitext(file)[1].lower()
+                if file_ext in ['.csv', '.xlsx', '.xls']:
+                    data_files.append(os.path.join(root, file))
+        
+        if not data_files:
+            return {
+                'success': False,
+                'message': 'No se encontraron archivos CSV o Excel en el archivo comprimido'
+            }
+        
+        # Procesar cada archivo encontrado
+        processed_count = 0
+        tables_created = []
+        total_rows = 0
+        
+        for data_file in data_files:
+            try:
+                # Leer archivo
+                file_ext = os.path.splitext(data_file)[1].lower()
+                if file_ext == '.csv':
+                    try:
+                        df = pd.read_csv(data_file, encoding='utf-8')
+                    except UnicodeDecodeError:
+                        try:
+                            df = pd.read_csv(data_file, encoding='latin-1')
+                        except:
+                            df = pd.read_csv(data_file, encoding='cp1252')
+                else:
+                    df = pd.read_excel(data_file)
+                
+                if df.empty:
+                    continue
+                
+                # Limpiar nombres de columnas
+                df.columns = [clean_column_name(str(col)) for col in df.columns]
+                
+                # Generar nombre de tabla basado en el nombre del archivo
+                base_name = os.path.splitext(os.path.basename(data_file))[0]
+                table_name = generate_table_name(base_name)
+                
+                # Crear tabla
+                create_table_from_dataframe(table_name, df)
+                
+                tables_created.append(table_name)
+                total_rows += len(df)
+                processed_count += 1
+                
+            except Exception as e:
+                # Continuar con el siguiente archivo
+                continue
+        
+        # Limpiar directorio temporal
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        
+        if processed_count == 0:
+            return {
+                'success': False,
+                'message': 'No se pudo procesar ningún archivo del comprimido'
+            }
+        
+        # Actualizar el registro principal con la primera tabla
+        file_instance.table_name = tables_created[0] if tables_created else None
+        file_instance.rows_imported = total_rows
+        file_instance.save()
+        
+        return {
+            'success': True,
+            'message': f'Se procesaron {processed_count} archivos, {total_rows} registros totales',
+            'tables': tables_created,
+            'rows': total_rows,
+            'files_processed': processed_count
+        }
+        
+    except Exception as e:
+        # Limpiar directorio temporal en caso de error
+        if temp_dir and os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        return {
+            'success': False,
+            'message': f'Error al procesar archivo comprimido: {str(e)}'
+        }
+
+
+def clean_column_name(name):
+    """Limpia el nombre de columna para PostgreSQL"""
+    # Reemplazar caracteres especiales por _
+    name = ''.join(c if c.isalnum() or c == ' ' else '_' for c in name)
+    # Reemplazar espacios por _
+    name = name.replace(' ', '_')
+    # Eliminar guiones bajos múltiples
+    while '__' in name:
+        name = name.replace('__', '_')
+    # Eliminar guiones bajos al inicio y final
+    name = name.strip('_')
+    # Si el nombre comienza con número, agregar prefijo
+    if name and name[0].isdigit():
+        name = f'col_{name}'
+    # Si el nombre está vacío, usar nombre genérico
+    if not name:
+        name = 'columna'
+    # Limitar longitud
+    name = name[:63].lower()
+    return name
+
+
+def generate_table_name(base_name):
+    """Genera un nombre único para la tabla"""
+    # Limpiar nombre base
+    table_name = clean_column_name(base_name)
+    
+    # Si el nombre está vacío, usar nombre por defecto
+    if not table_name:
+        table_name = 'tabla_datos'
+    
+    # Verificar si la tabla existe
+    with connection.cursor() as cursor:
+        # Verificar en la base de datos actual
+        try:
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables 
+                    WHERE table_name = %s
+                )
+            """, [table_name])
+            exists = cursor.fetchone()[0]
+            
+            # También verificar en las tablas creadas por la aplicación
+            if not exists:
+                exists = UploadedFile.objects.filter(table_name=table_name).exists()
+            
+            if exists:
+                counter = 2
+                while True:
+                    new_name = f"{table_name}_{counter}"
+                    cursor.execute("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM information_schema.tables 
+                            WHERE table_name = %s
+                        )
+                    """, [new_name])
+                    if not cursor.fetchone()[0] and not UploadedFile.objects.filter(table_name=new_name).exists():
+                        return new_name
+                    counter += 1
+        except:
+            # Si hay error, usar el nombre con timestamp
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            return f"{table_name}_{timestamp}"
+    
+    return table_name
+
+
+def create_table_from_dataframe(table_name, df):
+    """Crea una tabla en PostgreSQL/ SQLite desde un DataFrame"""
+    
+    # Determinar el tipo de base de datos
+    db_engine = connection.settings_dict['ENGINE']
+    is_postgres = 'postgresql' in db_engine.lower()
+    
+    with connection.cursor() as cursor:
+        # Generar columnas con tipos apropiados
+        columns = []
+        for col in df.columns:
+            col_sanitized = clean_column_name(col)
+            
+            # Inferir tipo de dato
+            col_type = infer_column_type(df[col], is_postgres)
+            
+            columns.append(f'"{col_sanitized}" {col_type}')
+        
+        # Crear tabla
+        create_query = f"""
+            CREATE TABLE IF NOT EXISTS {table_name} (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {', '.join(columns)}
+            )
+        """
+        
+        # Si es PostgreSQL, usar SERIAL en lugar de AUTOINCREMENT
+        if is_postgres:
+            create_query = create_query.replace('INTEGER PRIMARY KEY AUTOINCREMENT', 'SERIAL PRIMARY KEY')
+        
+        cursor.execute(create_query)
+        
+        # Insertar datos en lotes
+        batch_size = 500
+        total_rows = len(df)
+        
+        for start in range(0, total_rows, batch_size):
+            batch = df.iloc[start:start + batch_size]
+            values_list = []
+            
+            for _, row in batch.iterrows():
+                row_values = []
+                for col in df.columns:
+                    val = row[col]
+                    if pd.isna(val) or val is None:
+                        row_values.append('NULL')
+                    elif isinstance(val, (int, float)):
+                        row_values.append(str(val))
+                    elif isinstance(val, datetime):
+                        row_values.append(f"'{val.isoformat()}'")
+                    else:
+                        # Escapar comillas simples
+                        str_val = str(val).replace("'", "''")
+                        row_values.append(f"'{str_val}'")
+                values_list.append(f"({', '.join(row_values)})")
+            
+            if values_list:
+                col_names = [f'"{clean_column_name(str(col))}"' for col in df.columns]
+                insert_query = f"""
+                    INSERT INTO {table_name} ({', '.join(col_names)})
+                    VALUES {', '.join(values_list)}
+                """
+                cursor.execute(insert_query)
+        
+        connection.commit()
+
+
+def infer_column_type(column, is_postgres=False):
+    """Infiera el tipo de dato apropiado para una columna"""
+    # Verificar si la columna está vacía
+    if column.empty or column.isna().all():
+        return 'TEXT' if not is_postgres else 'VARCHAR(255)'
+    
+    # Eliminar valores nulos para la inferencia
+    non_null = column.dropna()
+    if non_null.empty:
+        return 'TEXT' if not is_postgres else 'VARCHAR(255)'
+    
+    # Verificar si es datetime
+    try:
+        pd.to_datetime(non_null, errors='raise')
+        return 'TIMESTAMP' if is_postgres else 'TEXT'
+    except:
+        pass
+    
+    # Verificar si es numérico
+    try:
+        pd.to_numeric(non_null, errors='raise')
+        if pd.api.types.is_integer_dtype(non_null):
+            return 'INTEGER' if not is_postgres else 'BIGINT'
+        else:
+            return 'REAL' if not is_postgres else 'DOUBLE PRECISION'
+    except:
+        pass
+    
+    # Verificar si es booleano
+    unique_values = non_null.unique()
+    if len(unique_values) <= 2 and all(isinstance(v, bool) or str(v).lower() in ['true', 'false', '0', '1'] for v in unique_values):
+        return 'BOOLEAN' if is_postgres else 'INTEGER'
+    
+    # Por defecto, texto
+    max_len = non_null.astype(str).str.len().max()
+    if pd.isna(max_len) or max_len <= 255:
+        return 'TEXT' if not is_postgres else 'VARCHAR(255)'
+    else:
+        return 'TEXT'
+
+
+@login_required
+def file_list(request):
+    files = UploadedFile.objects.all().select_related('uploaded_by')
+    
+    # Filtros
+    file_type = request.GET.get('type')
+    if file_type:
+        files = files.filter(file_type=file_type)
+    
+    status_filter = request.GET.get('status')
+    if status_filter:
+        files = files.filter(status=status_filter)
+    
+    # Paginación
+    paginator = Paginator(files, 20)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    context = {
+        'page_obj': page_obj,
+        'file_types': UploadedFile.FILE_TYPES,
+        'status_choices': UploadedFile.STATUS_CHOICES,
+        'current_type': file_type,
+        'current_status': status_filter,
+    }
+    return render(request, 'file_management/file_list.html', context)
+
+
+@login_required
+def view_table(request, table_name):
+    """Visualiza datos de una tabla"""
+    try:
+        with connection.cursor() as cursor:
+            # Verificar existencia
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables 
+                    WHERE table_name = %s
+                )
+            """, [table_name])
+            if not cursor.fetchone()[0]:
+                messages.error(request, 'La tabla no existe')
+                return redirect('file_management:file_list')
+            
+            # Obtener estructura
+            cursor.execute("""
+                SELECT column_name, data_type 
+                FROM information_schema.columns 
+                WHERE table_name = %s
+                ORDER BY ordinal_position
+            """, [table_name])
+            columns = cursor.fetchall()
+            
+            # Obtener datos con paginación
+            page = int(request.GET.get('page', 1))
+            per_page = 50
+            offset = (page - 1) * per_page
+            
+            cursor.execute(f"""
+                SELECT * FROM {table_name}
+                ORDER BY id
+                LIMIT {per_page} OFFSET {offset}
+            """)
+            rows = cursor.fetchall()
+            
+            # Total
+            cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+            total = cursor.fetchone()[0]
+        
+        context = {
+            'table_name': table_name,
+            'columns': columns,
+            'rows': rows,
+            'page': page,
+            'per_page': per_page,
+            'total': total,
+            'total_pages': (total + per_page - 1) // per_page,
+        }
+        return render(request, 'file_management/table_view.html', context)
+        
+    except Exception as e:
+        messages.error(request, f'Error al ver la tabla: {str(e)}')
+        return redirect('file_management:file_list')
+
+
+@login_required
+def export_table(request, table_name):
+    """Exporta tabla a CSV"""
+    try:
+        with connection.cursor() as cursor:
+            # Verificar existencia
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables 
+                    WHERE table_name = %s
+                )
+            """, [table_name])
+            if not cursor.fetchone()[0]:
+                messages.error(request, 'La tabla no existe')
+                return redirect('file_management:file_list')
+            
+            # Obtener datos
+            cursor.execute(f"SELECT * FROM {table_name}")
+            rows = cursor.fetchall()
+            
+            cursor.execute(f"""
+                SELECT column_name FROM information_schema.columns 
+                WHERE table_name = %s ORDER BY ordinal_position
+            """, [table_name])
+            columns = [col[0] for col in cursor.fetchall()]
+        
+        # Crear DataFrame y exportar
+        df = pd.DataFrame(rows, columns=columns)
+        
+        response = StreamingHttpResponse(
+            streaming_content=df.to_csv(index=False, chunksize=1000),
+            content_type='text/csv; charset=utf-8'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{table_name}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.csv"'
+        return response
+        
+    except Exception as e:
+        messages.error(request, f'Error al exportar: {str(e)}')
+        return redirect('file_management:file_list')
+
+
+@login_required
+def delete_file(request, file_id):
+    file_instance = get_object_or_404(UploadedFile, id=file_id)
+    
+    if request.method == 'POST':
+        try:
+            # Eliminar tabla asociada
+            if file_instance.table_name:
+                with connection.cursor() as cursor:
+                    cursor.execute(f"DROP TABLE IF EXISTS {file_instance.table_name} CASCADE")
+                    connection.commit()
+            
+            # Eliminar archivo físico
+            if file_instance.file:
+                file_instance.file.delete(save=False)
+            
+            # Eliminar registro
+            file_instance.delete()
+            
+            messages.success(request, 'Archivo eliminado correctamente')
+            
+        except Exception as e:
+            messages.error(request, f'Error al eliminar: {str(e)}')
+        
+        return redirect('file_management:file_list')
+    
+    return render(request, 'file_management/confirm_delete.html', {'file': file_instance})
+
+
+# ============================================
+# API REST Endpoints
+# ============================================
+
+@api_view(['GET'])
+def api_files(request):
+    files = UploadedFile.objects.all()
+    data = [{
+        'id': f.id,
+        'file_name': f.file_name,
+        'file_type': f.file_type,
+        'status': f.status,
+        'table_name': f.table_name,
+        'rows_imported': f.rows_imported,
+        'uploaded_at': f.uploaded_at.isoformat()
+    } for f in files]
+    return Response(data)
+
+
+@api_view(['GET'])
+def api_tables(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT table_name 
+                FROM information_schema.tables 
+                WHERE table_schema = 'public' OR table_schema = 'main'
+                AND table_name NOT LIKE 'django_%'
+                AND table_name NOT LIKE 'auth_%'
+                AND table_name NOT LIKE 'core_%'
+                AND table_name NOT LIKE 'sqlite_%'
+            """)
+            tables = [row[0] for row in cursor.fetchall()]
+        return Response({'tables': tables})
+    except:
+        return Response({'tables': []})
+
+
+@api_view(['GET'])
+def api_table_data(request, table_name):
+    page = int(request.GET.get('page', 1))
+    per_page = int(request.GET.get('per_page', 50))
+    offset = (page - 1) * per_page
+    
+    try:
+        with connection.cursor() as cursor:
+            # Verificar existencia
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables 
+                    WHERE table_name = %s
+                )
+            """, [table_name])
+            if not cursor.fetchone()[0]:
+                return Response({'error': 'Tabla no encontrada'}, status=404)
+            
+            # Obtener columnas
+            cursor.execute("""
+                SELECT column_name 
+                FROM information_schema.columns 
+                WHERE table_name = %s 
+                ORDER BY ordinal_position
+            """, [table_name])
+            columns = [col[0] for col in cursor.fetchall()]
+            
+            # Obtener datos
+            cursor.execute(f"""
+                SELECT * FROM {table_name}
+                ORDER BY id
+                LIMIT {per_page} OFFSET {offset}
+            """)
+            rows = cursor.fetchall()
+            
+            # Total
+            cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+            total = cursor.fetchone()[0]
+        
+        data = [dict(zip(columns, row)) for row in rows]
+        
+        return Response({
+            'columns': columns,
+            'data': data,
+            'total': total,
+            'page': page,
+            'per_page': per_page,
+            'total_pages': (total + per_page - 1) // per_page
+        })
+        
+    except Exception as e:
+        return Response({'error': str(e)}, status=500)
